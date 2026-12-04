@@ -9,7 +9,8 @@
 // ■ 消すもの（どれも期限を過ぎたものだけ）
 //   ・errorReports: expireAt（アプリが送るときに入れる。送った 90 日後）が今より前のもの。
 //     expireAt の無い古い便り（この項目を入れる前に届いたもの）は、createdAt から 90 日で見る（アプリの道具と同じ）
-//   ・deleted_accounts/{団体}: expireAt（削除の 30 日後。アプリはミリ秒の数で入れる）が今より前のもの。
+//   ・deleted_accounts/{団体}: 消した日時（deletedAt。2026-12-05 からのアプリは雲の時刻）から 30 日を過ぎたもの。
+//     前のアプリの写しは expireAt（削除の 30 日後。ミリ秒の数）で見る。
 //     下の集まり（記録・名簿など）ごと消す。プライバシーポリシー第18条第3項「削除の日から30日間に限り保管し、経過後に消去」
 //
 // ■ 守り
@@ -25,6 +26,7 @@ import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 
 const 本番の企画 = 'kyudoscoremanager';
+const 写しの日数 = 30; // 消した団体の写しを置く日数（アプリの src/accountDeletion.js の 保管日数 と同じ）
 const 便りの日数 = 90; // expireAt の無い便りを消すまでの日数（アプリの errorReporter.js の 便りを置く日数 と同じ）
 const 上限 = { 便り: 5000, 団体: 20 };
 
@@ -88,10 +90,20 @@ function 期限を過ぎた便りか(中身) {
   return Number.isFinite(送った) && 送った + 便りの日数 * 86400000 <= 今;
 }
 
-/** 期限を過ぎた、消した団体の写しか */
+/**
+ * 期限を過ぎた、消した団体の写しか。2026-12-05 からのアプリは期限を書かず、消した日時（deletedAt）を雲の時刻で書く
+ *（端末の時計がずれていると削除が断られたため）。期限は deletedAt の 写しの日数 後。前のアプリの写しは expireAt で見る
+ */
 function 期限を過ぎた写しか(中身) {
-  const 期限 = ミリ秒(中身.expireAt);
-  return Number.isFinite(期限) && 期限 > 0 && 期限 <= 今;
+  const 書いた期限 = ミリ秒(中身.expireAt);
+  const 消した日時 = ミリ秒(中身.deletedAt);
+  const 期限 =
+    Number.isFinite(書いた期限) && 書いた期限 > 0
+      ? 書いた期限
+      : Number.isFinite(消した日時) && 消した日時 > 0
+        ? 消した日時 + 写しの日数 * 86400000
+        : Number.NaN;
+  return Number.isFinite(期限) && 期限 <= 今;
 }
 
 async function main() {
