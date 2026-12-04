@@ -9,12 +9,14 @@
 - 毎日深夜 0 時（日本時間）に GitHub Actions が動く
 - Firebase Admin SDK で、Firestore・Realtime Database の全データと、Firebase Auth の利用者の一覧（uid・メール・作った日時・最後のログイン日時だけ。パスワードのハッシュは取らない）を取る
   - Firestore は根の集まりから下の集まりまで全部たどる。中身は 100 件ずつまとめて読み、同時に走らせる問い合わせは 8 本まで
-  - `disposable_domains`（使い捨てメールのドメインの一覧。約 1 万件）だけは控えず、件数だけを残す。公開の一覧から入れ直せる（アプリの `npm run ops:disposable:run`）うえ、毎日読むと無料の読みの枠の半分ほどを使うため
+  - `disposable_domains`（使い捨てメールのドメインの一覧。約 1 万件）は控えず、件数だけを残す。公開の一覧から入れ直せる（アプリの `npm run ops:disposable:run`）うえ、毎日読むと無料の読みの枠の半分ほどを使うため
+  - `deleted_accounts`（消した団体の 30 日の保管分）も控えず、件数だけを残す。削除から 30 日で消す決まり（プライバシーポリシー第18条第3項）より長くバックアップに残さないため（2026-12-04 から）
 - 取った直後に、本番のデータと **1 文字単位で突き合わせる**（`scripts/verify-exact.mjs`）。違いがあれば失敗として知らせる
-  - 控えにある集まりは全部見る。中身まで比べるのは、下の 3 つのほかの全部（団体の帳面・団体の文書・記録・名簿・所属の証・個人 ID の逆引き表・同意など）
-  - 件数だけ比べるもの: 消した団体の 30 日の控え（`deleted_accounts`）・不具合の便り（`errorReports`）・回数の控え（`rate_limits`）
+  - 控えにある集まりは全部見る。中身まで比べるのは、下の 2 つのほかの全部（団体の帳面・団体の文書・記録・名簿・所属の証・個人 ID の逆引き表・同意など）
+  - 件数だけ比べるもの: 不具合の便り（`errorReports`）・回数の控え（`rate_limits`）
   - 控えに無い集まり（控えたあとにできた・取りこぼした）も探して知らせる
-- gzip で縮め、**AES256 で暗号化してから**成果物（Artifacts）として保存する。鍵が無いと止まり、素のままでは上げない。暗号化したら、その場で戻して元と同じかを確かめてから素のファイルを消す
+- gzip で縮め、**AES256 で暗号化してから**成果物（Artifacts）として保存する（30 日。2026-12-04 に 90 日から変えた）。鍵が無いと止まり、素のままでは上げない。暗号化したら、その場で戻して元と同じかを確かめてから素のファイルを消す
+- 上げたあと、期限を過ぎた不具合の便り（送ってから 90 日）と消した団体の保管分（削除から 30 日。下の集まりごと）を消す（`scripts/prune-expired.mjs`）。消すのは期限を過ぎたものだけ。1 回に多すぎたら消さずに失敗で知らせる
 
 ## 置いてあるもの
 
@@ -22,10 +24,13 @@
 |---|---|
 | `scripts/backup-firestore.mjs` | 全データを取り、1 つの JSON（`{ exportedAt, projectId, format, firestore, skippedCollections, rtdb, auth }`）にして縮める |
 | `scripts/verify-exact.mjs` | 取った控えと本番を突き合わせる。日時型・参照・位置・バイト列・入れ子の配列もそろえて比べる |
+| `scripts/prune-expired.mjs` | 期限を過ぎた不具合の便りと、消した団体の保管分を消す（`--dry-run` で数えるだけ） |
+| `scripts/restore-firestore.mjs` | 控え（形 2）から戻す。既定は数えるだけ。書く先は模擬環境か本番（`--allow-prod`）だけ |
+| `test/emu.test.mjs`・`firebase.json` | 模擬環境（Firebase の emulator）での検査（`npm run test:emu`） |
 | `package.json`・`package-lock.json` | 使う部品（firebase-admin）の版と中身の印を固定する |
 | `workflow/backup.yml` | 実際に使っているワークフローの写し（ここでは動かないよう `.github` の外に置いている） |
 
-非公開のリポジトリへは、`scripts/`・`package.json`・`package-lock.json` をそのまま、`workflow/backup.yml` を `.github/workflows/backup.yml` として写す。
+非公開のリポジトリへは、`scripts/`・`test/`・`firebase.json`・`package.json`・`package-lock.json` をそのまま、`workflow/backup.yml` を `.github/workflows/backup.yml` として写す。
 
 ## 守りのために決めていること
 
@@ -41,19 +46,22 @@
 Firebase は無料版（Spark）、GitHub も無料の枠で動かしている。
 
 - **Firestore の読み（1 日 5 万回。アプリと分け合う）**: 控えは文書 1 件につきおおよそ 3 回（一覧・中身・下の集まりの問い合わせ）、照合はおおよそ 1 回（件数だけのものは 1,000 件で 1 回）。それぞれの読んだ数をログの終わりに出す。枠を使い切ると、その日はアプリも読めなくなる（太平洋時間の 0 時に戻る）
-- **成果物の置き場（GitHub Free は 500MB。Packages と分け合う）**: 非公開のリポジトリの成果物はここを使い、いっぱいになると新しい控えを上げられなくなる。ログの「90 日分でおおよそ」で見る
+- **成果物の置き場（GitHub Free は 500MB。Packages と分け合う）**: 非公開のリポジトリの成果物はここを使い、いっぱいになると新しい控えを上げられなくなる。ログの「30 日分でおおよそ」で見る
 - **Actions の時間（GitHub Free は月 2,000 分）**: 1 回数分
 
 ## 復元のしかた（概要）
 
 1. 非公開のリポジトリの Actions から、その日の成果物を取り寄せる
-2. 暗号化の合言葉で復号する（`gpg --decrypt`）
-3. 展開した JSON から、必要な集まりを Firestore・Realtime Database へ戻す
+2. 暗号化の合言葉で復号する（`gpg --output backup.json.gz --decrypt <成果物>.gpg`。合言葉は聞かれたときに打ち、コマンドの行に載せない）
+3. `scripts/restore-firestore.mjs` で戻す。まず数えるだけで中身を確かめ（既定）、`--only groups/<団体ID>` で一部だけ、`--execute` で書く。
+   書く先は模擬環境（`FIRESTORE_EMULATOR_HOST`）か本番（`--allow-prod`）だけで、本番のデータを検証環境には上げない。
+   文書ごとに丸ごと置き換え、控えに無い文書は消さない。`--with-rtdb` で Realtime Database も根の枝ごとに置き換える。Auth は戻さない（パスワードのハッシュは控えていない）
+4. 戻す台本を試すのは模擬環境だけ（`npm run test:emu`：控えを取る → 全部消す → 戻す で型まで元どおりになり、照合も通るかを見る）
 
 控えの形（`format: 2`）:
 
 - 文書は `{ id, _fields, _collections: { 下の集まり: [文書…] } }`
-- 日時（Timestamp）は ISO 8601 の字（ミリ秒まで）。参照は `{ _ref: 道 }`・位置は `{ _geo: [緯度, 経度] }`・バイト列は `{ _bytes: base64 }`・ベクトルは `{ _vector: [...] }`
+- 日時（Timestamp）は ISO 8601 の字（ミリ秒まで。戻すときはこの形の字を日時型に戻す）。参照は `{ _ref: 道 }`・位置は `{ _geo: [緯度, 経度] }`・バイト列は `{ _bytes: base64 }`・ベクトルは `{ _vector: [...] }`
 - 中身が無く、下に集まりだけがある文書は `_exists: false`（戻すときは文書を作らず、下の集まりだけを戻す）
 - 控えなかった集まりは `skippedCollections` に件数とわけを残す（`disposable_domains` はアプリの台本で入れ直す）
 

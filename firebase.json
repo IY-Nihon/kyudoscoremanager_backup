@@ -1,0 +1,18 @@
+{
+  "emulators": {
+    "//": "模擬環境の検査（npm run test:emu）だけで使う。本物の企画へは何も配らない",
+    "auth": {
+      "port": 9099
+    },
+    "firestore": {
+      "port": 8080
+    },
+    "database": {
+      "port": 9000
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true
+  }
+}

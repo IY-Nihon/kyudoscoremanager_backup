@@ -7,7 +7,10 @@
   },
   "scripts": {
     "backup": "node scripts/backup-firestore.mjs",
-    "verify": "node scripts/verify-exact.mjs"
+    "verify": "node scripts/verify-exact.mjs",
+    "prune": "node scripts/prune-expired.mjs",
+    "restore": "node scripts/restore-firestore.mjs",
+    "test:emu": "npx --yes firebase-tools@15.16.0 emulators:exec --only firestore,database,auth --project demo-kyudo \"node --test test/emu.test.mjs\""
   },
   "dependencies": {
     "firebase-admin": "14.5.0"

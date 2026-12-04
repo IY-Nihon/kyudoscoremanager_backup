@@ -15,6 +15,10 @@ concurrency:
   group: backup
   cancel-in-progress: false  # 実行中のバックアップを中断しない
 
+# ■ actions は札（@v4）ではなくコミットの印（SHA）で指す（2026-11-21・別の AI の点検の S13）
+# この倉庫は後の段で本番の鍵を渡す。札は持ち主が別のコミットへ付け替えられるので、付け替えられても中身が変わらないよう印で固定する。
+# 上げるとき：gh api repos/actions/checkout/commits/v4 --jq .sha などで今の印を見て、行末の版の書き添えも直す
+
 jobs:
   backup:
     runs-on: ubuntu-latest
@@ -26,13 +30,13 @@ jobs:
 
     steps:
       - name: 📥 Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false  # GitHub のトークンを手元に残さない（後の段で使わない）
 
       # Node.js 20 は 2026-04 で手入れが終わった
       - name: 🛠 Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm  # package-lock.json の中身で控える
@@ -109,22 +113,36 @@ jobs:
           ls -l backup-output/
 
       # 上の段で素のファイルを消しているので、ここで上がるのは .gpg だけ。
-      # ■ 保持は 90 日
+      # ■ 保持は 30 日（2026-12-04 に 90 日から変えた。消した団体の中身が、削除から 30 日で消す決まり
+      # 〈プライバシーポリシー第18条第3項〉より長くバックアップに残らないように。前に上げた分は 90 日のまま自然に消える）
       # 非公開の倉庫の成果物は、持ち主の無料の置き場（GitHub Free は 500MB。Packages と分け合う）を使い、
       # いっぱいになると新しい成果物を上げられなくなる（その日の控えが残らない）。
-      # backup のログの「90 日分でおおよそ」が 500MB に収まるかを見る。日数を延ばすときは、
-      # 倉庫の設定（Settings → Actions → General の保持日数。非公開は 400 日まで）も上げ、置き場の大きさも見直す
+      # backup のログの「30 日分でおおよそ」が 500MB に収まるかを見る。日数を変えるときは、scripts/backup-firestore.mjs の
+      # 保存の日数もそろえ、倉庫の設定（Settings → Actions → General の保持日数）と置き場の大きさも見直す
       - name: ☁️ Upload to GitHub Artifacts
         if: steps.backup.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backup-${{ github.run_number }}
           path: backup-output/
-          retention-days: 90
+          retention-days: 30
 
-      # verify が差異を検出した場合、アップロード後にジョブを失敗させてメール通知を送る
-      - name: ❌ Fail if verify found issues
-        if: steps.verify.outcome == 'failure'
+      # ■ 期限を過ぎたものを消す（2026-12-04 本人。前は運営者が手で消していた）
+      # 不具合の便りは送ってから 90 日・消した団体の 30 日の保管分は削除から 30 日（プライバシーポリシー第18条第3項）。
+      # 消すのは期限を過ぎたものだけ（scripts/prune-expired.mjs の頭）。その夜の控えを上げたあとで動かす。
+      # 鍵はバックアップと同じもの（この鍵で使い捨てメールの一覧も本番へ書いている。権限は広がらない）
+      - name: 🧹 Prune expired error reports and deleted-group copies
+        id: prune
+        if: steps.backup.outcome == 'success'
+        continue-on-error: true
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/prune-expired.mjs
+
+      # verify が差異を検出した・期限を過ぎたものを消せなかった場合、アップロード後にジョブを失敗させてメール通知を送る
+      - name: ❌ Fail if verify or prune found issues
+        if: steps.verify.outcome == 'failure' || steps.prune.outcome == 'failure'
         run: |
-          echo "❌ バックアップ照合で差異が検出されました。上記のログを確認してください。"
+          if [ "${{ steps.verify.outcome }}" = "failure" ]; then echo "❌ バックアップ照合で差異が検出されました。上記のログを確認してください。"; fi
+          if [ "${{ steps.prune.outcome }}" = "failure" ]; then echo "❌ 期限を過ぎたものを消せませんでした。上記のログを確認してください。"; fi
           exit 1
