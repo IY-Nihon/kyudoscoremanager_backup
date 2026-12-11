@@ -1,6 +1,6 @@
 // scripts/backup-firestore.mjs
 // Firestore・RTDB の全データと Auth の利用者の一覧を、毎日バックアップするスクリプト
-// 保存期間: 30日（workflow/backup.yml の retention-days）。暗号化はワークフローがする
+// 保存期間: 30日（ワークフロー backup.yml の retention-days。この倉庫では .github/workflows/、公開の写しでは workflow/ に置く）。暗号化はワークフローがする
 //   2026-12-04 に 90 日から 30 日にした。消した団体の中身が、削除から 30 日で消す決まり（プライバシーポリシー第18条第3項）
 //   より長くバックアップに残らないように。消した団体の 30 日の保管分（deleted_accounts）は、そもそも控えない（下の 控えない集まり）
 // ログは Actions に残る（2026-11 から動かすのは非公開の倉庫だが、念のため）。団体ID・団体名・人の名前・文書の ID・
@@ -83,7 +83,7 @@ const 控えない集まり = new Map([
 
 const 一度に読む数 = 100; // getAll 1 回に渡す文書の数
 const 同時の上限 = 8; // 同時に走らせる問い合わせの数
-const 保存の日数 = 30; // workflow/backup.yml の retention-days と同じ
+const 保存の日数 = 30; // ワークフロー backup.yml の retention-days と同じ
 
 // ファイル名に JST の日時を含める（同日複数実行でも区別できる）
 const nowUtc = new Date();
