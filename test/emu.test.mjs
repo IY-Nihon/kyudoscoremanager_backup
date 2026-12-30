@@ -239,6 +239,17 @@ test('戻す先の守り：模擬環境と本番だけ・片方だけ本物に�
   r = 動かす('restore-firestore.mjs', [形1], { 作業場 });
   assert.notEqual(r.終わり, 0);
   assert.match(r.出, /形が 2 ではありません/);
+  // 絞る印と RTDB は一緒に使えない（RTDB は全部の団体が置き換わる）
+  r = 動かす('restore-firestore.mjs', [空の控え, '--execute', '--only', 'groups/g1', '--with-rtdb'], { 作業場 });
+  assert.notEqual(r.終わり, 0);
+  assert.match(r.出, /一緒に使えません/);
+  // 控えを取る台本は、本番でない鍵では動かない（ここで止まり、どこへもつながない）
+  r = 動かす('backup-firestore.mjs', [], {
+    作業場,
+    env: { ...本物, FIREBASE_SERVICE_ACCOUNT_JSON: 偽の鍵('kyudoscoremanager-stg') },
+  });
+  assert.notEqual(r.終わり, 0);
+  assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
   // 知らない引数は断る
   r = 動かす('restore-firestore.mjs', [空の控え, '--force'], { 作業場 });
   assert.notEqual(r.終わり, 0);

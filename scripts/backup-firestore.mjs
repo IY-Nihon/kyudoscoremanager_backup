@@ -53,6 +53,13 @@ try {
   process.exit(1);
 }
 
+// 鍵の取り違え（検証環境の鍵など）で、本番でない中身を控えとして残さない（2026-12-30。消す台本・戻す台本と同じ）
+const 本番の企画 = 'kyudoscoremanager';
+if (!process.env.FIRESTORE_EMULATOR_HOST && firebaseServiceAccount?.project_id !== 本番の企画) {
+  console.error('❌ 本番（kyudoscoremanager）の鍵ではありません。ほかの企画は控えません。');
+  process.exit(1);
+}
+
 // ─────────────────────────────────────────
 // 初期化
 // ─────────────────────────────────────────
