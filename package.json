@@ -10,6 +10,7 @@
     "verify": "node scripts/verify-exact.mjs",
     "prune": "node scripts/prune-expired.mjs",
     "restore": "node scripts/restore-firestore.mjs",
+    "test": "node --test test/unei-ni-nokosu.test.mjs",
     "test:emu": "npx --yes firebase-tools@15.16.0 emulators:exec --only firestore,database,auth --project demo-kyudo \"node --test test/emu.test.mjs\""
   },
   "dependencies": {

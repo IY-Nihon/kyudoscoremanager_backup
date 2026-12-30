@@ -17,6 +17,7 @@
   - 控えに無い集まり（控えたあとにできた・取りこぼした）も探して知らせる
 - gzip で縮め、**AES256 で暗号化してから**成果物（Artifacts）として保存する（30 日。2026-12-04 に 90 日から変えた）。鍵が無いと止まり、素のままでは上げない。暗号化したら、その場で戻して元と同じかを確かめてから素のファイルを消す
 - 上げたあと、期限を過ぎた不具合の便り（送ってから 90 日）と消した団体の保管分（削除から 30 日。下の集まりごと）を消す（`scripts/prune-expired.mjs`）。消すのは期限を過ぎたものだけ。1 回に多すぎたら消さずに失敗で知らせる
+- いちばん最後に、今夜の結果を Firestore の 1 つの文書に残す（`scripts/unei-ni-nokosu.mjs`）。入れるのは段ごとの成否・回の番号・時刻・大きさだけで、団体や人の名前・番号は入れない。どこで失敗した夜も残し、残せなくても仕事の成否は変えない
 
 ## 置いてあるもの
 
@@ -26,6 +27,8 @@
 | `scripts/verify-exact.mjs` | 取った控えと本番を突き合わせる。日時型・参照・位置・バイト列・入れ子の配列もそろえて比べる |
 | `scripts/prune-expired.mjs` | 期限を過ぎた不具合の便りと、消した団体の保管分を消す（`--dry-run` で数えるだけ） |
 | `scripts/restore-firestore.mjs` | 控え（形 2）から戻す。既定は数えるだけ。書く先は模擬環境か本番（`--allow-prod`）だけ |
+| `scripts/unei-ni-nokosu.mjs` | 今夜の結果を、新しい順に 40 回ぶん残す |
+| `test/unei-ni-nokosu.test.mjs` | 今夜の結果の残し方と、ワークフローが渡す段の名前の検査（`npm test`） |
 | `test/emu.test.mjs`・`firebase.json` | 模擬環境（Firebase の emulator）での検査（`npm run test:emu`） |
 | `package.json`・`package-lock.json` | 使う部品（firebase-admin）の版と中身の印を固定する |
 | `workflow/backup.yml` | 実際に使っているワークフローの写し（ここでは動かないよう `.github` の外に置いている） |

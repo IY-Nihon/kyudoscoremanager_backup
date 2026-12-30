@@ -80,6 +80,7 @@ jobs:
       #
       # 照合（verify）は素のファイルを読むので、その後に暗号化する。
       - name: 🔐 Encrypt backup
+        id: encrypt
         if: steps.backup.outcome == 'success'
         env:
           KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
@@ -120,6 +121,7 @@ jobs:
       # backup のログの「30 日分でおおよそ」が 500MB に収まるかを見る。日数を変えるときは、scripts/backup-firestore.mjs の
       # 保存の日数もそろえ、倉庫の設定（Settings → Actions → General の保持日数）と置き場の大きさも見直す
       - name: ☁️ Upload to GitHub Artifacts
+        id: upload
         if: steps.backup.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -146,3 +148,18 @@ jobs:
           if [ "${{ steps.verify.outcome }}" = "failure" ]; then echo "❌ バックアップ照合で差異が検出されました。上記のログを確認してください。"; fi
           if [ "${{ steps.prune.outcome }}" = "failure" ]; then echo "❌ 期限を過ぎたものを消せませんでした。上記のログを確認してください。"; fi
           exit 1
+
+      # ■ 今夜の結果を、Firestore の 1 つの文書（unei/backup）に残す（2026-12-24）
+      # 運営者が GitHub を開かなくても、成否と大きさを見られるように。入れるのは段ごとの成否・回の番号・時刻・大きさだけ
+      # （scripts/unei-ni-nokosu.mjs の頭）。どこで失敗しても動かし、ここがだめでも仕事の成否は変えない
+      - name: 📝 Record the result
+        if: always()
+        continue-on-error: true
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          DAN_HIKAE: ${{ steps.backup.outcome }}
+          DAN_SHOUGOU: ${{ steps.verify.outcome }}
+          DAN_ANGOU: ${{ steps.encrypt.outcome }}
+          DAN_AGETA: ${{ steps.upload.outcome }}
+          DAN_KATAZUKE: ${{ steps.prune.outcome }}
+        run: node scripts/unei-ni-nokosu.mjs

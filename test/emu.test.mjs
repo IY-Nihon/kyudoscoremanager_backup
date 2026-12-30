@@ -7,12 +7,13 @@
  * ・控えを取る → 全部消す → 戻す で、Firestore（型まで）と RTDB が元どおりになり、照合（verify-exact）も通る
  * ・--only で一部だけ戻す・戻す先の守り（模擬環境と本番だけ・片方だけ本物に書かない・形 2 だけ）
  * ・期限を過ぎた不具合の便りと、消した団体の写し（下の集まりごと）だけを消す・多すぎたら消さずに止める
+ * ・今夜の結果を unei/backup に足していく・ほかの文書には触らない（2026-12-24）
  * 決まり（2026-12-03 深夜 ⑨ 本人）：戻す台本を試すのは手元の模擬環境だけ。本番のデータを検証環境に上げない
  */
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -281,6 +282,44 @@ test('消す数が多すぎたら、何も消さずに失敗で止める・本�
   });
   assert.notEqual(r.終わり, 0);
   assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
+});
+
+test('今夜の結果を unei/backup に足していく。ほかの文書には触らない・本番でない鍵では書かない', async () => {
+  await 全部消す();
+  await 種をまく();
+  const 前 = await 型つきで写す();
+  const 作業場 = mkdtempSync(join(tmpdir(), 'kyudo-backup-emu-'));
+  const 段 = { DAN_HIKAE: 'success', DAN_SHOUGOU: 'success', DAN_ANGOU: 'success', DAN_AGETA: 'success', DAN_KATAZUKE: 'success' };
+  // 1 晩め：控えを上げる所で失敗した。2 度めは、やり直して成功した（番号は同じ）
+  const 番号 = { GITHUB_RUN_NUMBER: '7', GITHUB_RUN_ID: '20500000007' };
+  let r = 動かす('unei-ni-nokosu.mjs', [], { 作業場, env: { ...番号, ...段, DAN_AGETA: 'failure', DAN_KATAZUKE: 'skipped' } });
+  assert.equal(r.終わり, 0, r.出);
+  mkdirSync(join(作業場, 'backup-output'));
+  writeFileSync(join(作業場, 'backup-output', 'a.json.gz.gpg'), Buffer.alloc(1234));
+  r = 動かす('unei-ni-nokosu.mjs', [], { 作業場, env: { ...番号, ...段 } });
+  assert.equal(r.終わり, 0, r.出);
+  assert.match(r.出, /模擬環境・7 回め・全部で 2 回ぶん/);
+
+  const { 'unei/backup': 記録, ...ほか } = await 型つきで写す();
+  assert.deepEqual(ほか, 前);
+  assert.deepEqual(記録.回.map((x) => [x.番号, x.実行, x.上げた, x.片付け, x.大きさ]), [
+    [7, 20500000007, 'success', 'success', 1234],
+    [7, 20500000007, 'failure', 'skipped', 0],
+  ]);
+  assert.ok(記録.回[0].終わり >= 記録.回[1].終わり && Date.now() - 記録.回[1].終わり < 180_000);
+
+  // 控えと照合は、この文書があっても通る（次の晩から入る）
+  控えを取る(作業場);
+  r = 動かす('verify-exact.mjs', [], { 作業場 });
+  assert.equal(r.終わり, 0, r.出);
+
+  const 本物 = { FIRESTORE_EMULATOR_HOST: null, FIREBASE_DATABASE_EMULATOR_HOST: null, FIREBASE_AUTH_EMULATOR_HOST: null };
+  r = 動かす('unei-ni-nokosu.mjs', [], { 作業場, env: { ...本物, ...番号, ...段 } });
+  assert.notEqual(r.終わり, 0);
+  assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
+  r = 動かす('unei-ni-nokosu.mjs', [], { 作業場, env: { ...本物, FIREBASE_SERVICE_ACCOUNT_JSON: null } });
+  assert.notEqual(r.終わり, 0);
+  assert.match(r.出, /FIREBASE_SERVICE_ACCOUNT_JSON が無いか/);
 });
 
 after(async () => {
