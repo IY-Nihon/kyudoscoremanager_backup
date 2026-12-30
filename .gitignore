@@ -1,3 +1,9 @@
 node_modules/
 backup-output/
 *.log
+
+# README の手順で手元に置く、復号した控えと鍵。倉庫に入れない
+*.json.gz
+*.gpg
+鍵*.json
+*service-account*.json
