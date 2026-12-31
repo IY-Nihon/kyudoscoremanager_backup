@@ -288,11 +288,52 @@ test('消す数が多すぎたら、何も消さずに失敗で止める・本�
   assert.match(r.出, /多すぎます/);
   assert.equal((await db.collection('deleted_accounts').listDocuments()).length, 21);
 
+  // 団体の写しだけが多いとき、期限を過ぎた便りは消す（片方が多いだけで両方を止めない。2027-01-01）
+  await db.doc('errorReports/furui').set({ expireAt: Timestamp.fromMillis(Date.now() - 日) });
+  r = 動かす('prune-expired.mjs');
+  assert.notEqual(r.終わり, 0);
+  assert.equal((await db.doc('errorReports/furui').get()).exists, false);
+  assert.equal((await db.collection('deleted_accounts').listDocuments()).length, 21);
+
   r = 動かす('prune-expired.mjs', [], {
     env: { FIRESTORE_EMULATOR_HOST: null, FIREBASE_DATABASE_EMULATOR_HOST: null, FIREBASE_AUTH_EMULATOR_HOST: null },
   });
   assert.notEqual(r.終わり, 0);
   assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
+});
+
+test('下を消すのに失敗したら根を残し、次の晩にやり直せる。根の無い写しは、消さずに知らせる（2027-01-01）', async () => {
+  await 全部消す();
+  await db.doc('deleted_accounts/d1').set({ expireAt: Date.now() - 日 });
+  await db.doc('deleted_accounts/d1/sessions/x').set({ a: 1 });
+  // 下の記録を消す所だけ失敗させる（子の起動の前に、書き込みの部品を差し替える）
+  const 仕掛け = join(mkdtempSync(join(tmpdir(), 'kyudo-backup-emu-')), 'shikake.cjs');
+  writeFileSync(
+    仕掛け,
+    `const { BulkWriter } = require(${JSON.stringify(join(根, 'node_modules/@google-cloud/firestore/build/src/bulk-writer.js'))});
+     const 元 = BulkWriter.prototype.delete;
+     BulkWriter.prototype.delete = function (参照, ...他) {
+       if (参照.path.includes('/sessions/')) {
+         const 誤り = Promise.reject(Object.assign(new Error('検査の失敗'), { code: 8 }));
+         return 誤り;
+       }
+       return 元.call(this, 参照, ...他);
+     };`
+  );
+  let r = 動かす('prune-expired.mjs', [], { env: { NODE_OPTIONS: `--require ${JSON.stringify(仕掛け.replaceAll('\\', '/'))}` } });
+  assert.notEqual(r.終わり, 0, r.出);
+  assert.match(r.出, /消せなかった写し/);
+  assert.ok((await db.doc('deleted_accounts/d1').get()).exists, '根が残る（次の晩に見つけられる）');
+  r = 動かす('prune-expired.mjs');
+  assert.equal(r.終わり, 0, r.出);
+  assert.equal((await db.collection('deleted_accounts').listDocuments()).length, 0);
+
+  await db.doc('deleted_accounts/d9/sessions/x').set({ a: 1 });
+  r = 動かす('prune-expired.mjs');
+  assert.notEqual(r.終わり, 0);
+  assert.match(r.出, /根の文書が無く.*1 件/);
+  assert.doesNotMatch(r.出, /d9/, '団体ID はログに出さない');
+  assert.ok((await db.doc('deleted_accounts/d9/sessions/x').get()).exists);
 });
 
 test('今夜の結果を unei/backup に足していく。ほかの文書には触らない・本番でない鍵では書かない', async () => {

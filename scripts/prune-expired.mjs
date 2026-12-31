@@ -16,7 +16,7 @@
 // ■ 守り
 //   ・この 2 つの集まりのほかには触らない。問い合わせで集めたあと、消す前にもう一度、読んだ中身の期限で確かめる
 //   ・書く先は本番（kyudoscoremanager）か模擬環境（FIRESTORE_EMULATOR_HOST があるとき）だけ
-//   ・1 回に消す数が多すぎたら（便り 5,000 件・団体 20 件を越えたら）、何も消さずに失敗で止める
+//   ・1 回に消す数が多すぎたら（便り 5,000 件・団体 20 件を越えたら）、多いほうは消さずに失敗で止める
 //     （時計の狂いや数え違いで、まとめて消さないように。越えるのが本当なら、アプリの道具で中身を見てから手で消す）
 //   ・無料の枠：読むのは期限を過ぎた便りと、消した団体の根の文書だけ（ふだんは 1 晩に数件〜数十件）
 //
@@ -122,18 +122,32 @@ async function main() {
   }
 
   // ── 消した団体の写し（根の文書は少ないので全部読み、期限は中身で見る。アプリは期限をミリ秒の数で入れる）──
-  const 写したち = (await db.collection('deleted_accounts').get()).docs.filter((文書) => 期限を過ぎた写しか(文書.data()));
+  const 根たち = await db.collection('deleted_accounts').get();
+  const 写したち = 根たち.docs.filter((文書) => 期限を過ぎた写しか(文書.data()));
+  // 根の文書が無く、下の集まりだけが残った写し（listDocuments は根の無いものも返す）。期限が分からないので消さずに知らせる
+  const ある根 = new Set(根たち.docs.map((文書) => 文書.id));
+  const 根の無い写し = (await db.collection('deleted_accounts').listDocuments()).filter((参照) => !ある根.has(参照.id));
 
   console.log(`  不具合の便り: 期限を過ぎたもの ${便りたち.size} 件`);
   console.log(`  消した団体の写し: 期限（削除から 30 日）を過ぎたもの ${写したち.length} 件`);
 
-  if (便りたち.size > 上限.便り || 写したち.length > 上限.団体) {
+  if (根の無い写し.length) {
     console.error(
-      `❌ 1 回に消す数が多すぎます（便りは ${上限.便り} 件・団体は ${上限.団体} 件まで）。何も消さずに止めます。` +
+      `❌ 消した団体の写しのうち、根の文書が無く下だけが残ったものが ${根の無い写し.length} 件あります。手で確かめてください。`
+    );
+    process.exitCode = 1;
+  }
+  // 多すぎるほうだけを止める。前は片方が多いと両方止めていて、便りが増えた日に、消した団体の写しの 30 日の期限を
+  // 守れなくなるところだった（2027-01-01）
+  const 便りが多い = 便りたち.size > 上限.便り;
+  const 写しが多い = 写したち.length > 上限.団体;
+  if (便りが多い || 写しが多い) {
+    console.error(
+      `❌ 1 回に消す数が多すぎます（便りは ${上限.便り} 件・団体は ${上限.団体} 件まで）。` +
+        `${[便りが多い && '便り', 写しが多い && '団体の写し'].filter(Boolean).join('と')}は消さずに止めます。` +
         'アプリの scripts/prune-error-reports.mjs・prune-deleted-accounts.mjs で中身を見てから、手で消してください。'
     );
     process.exitCode = 1;
-    return;
   }
   if (数えるだけ) {
     console.log('  数えるだけなので、消していません。');
@@ -141,7 +155,7 @@ async function main() {
   }
 
   let 消せなかった便り = 0;
-  if (便りたち.size) {
+  if (便りたち.size && !便りが多い) {
     const 書き手 = db.bulkWriter();
     書き手.onWriteError((誤り) => {
       if (誤り.failedAttempts < 3) return true; // 3 回までやり直す
@@ -153,10 +167,12 @@ async function main() {
   }
   let 消した団体 = 0;
   let 消せなかった写し = 0;
-  for (const 文書 of 写したち) {
-    // 下の集まりごと消す（Firestore は親の文書を消しても下の集まりは残る）
+  for (const 文書 of 写しが多い ? [] : 写したち) {
+    // 下の集まりを先に消し、全部消えてから根を消す。根ごと recursiveDelete に渡すと、下を消すのに失敗しても根は消え
+    //（部品の onQueryEnd）、次の晩から見つからない写しが残り続ける。根が残っていれば、次の晩にやり直せる（2027-01-01）
     try {
-      await db.recursiveDelete(文書.ref);
+      for (const 集まり of await 文書.ref.listCollections()) await db.recursiveDelete(集まり);
+      await 文書.ref.delete();
       消した団体++;
     } catch (e) {
       消せなかった写し++;
@@ -164,7 +180,7 @@ async function main() {
     }
   }
   console.log(
-    `✅ 不具合の便り ${便りたち.size - 消せなかった便り} 件・消した団体の写し ${消した団体} 件（下の集まりごと）を消しました`
+    `✅ 不具合の便り ${便りが多い ? 0 : 便りたち.size - 消せなかった便り} 件・消した団体の写し ${消した団体} 件（下の集まりごと）を消しました`
   );
   if (消せなかった便り || 消せなかった写し) {
     console.error(`❌ 消せなかったもの: 便り ${消せなかった便り} 件・写し ${消せなかった写し} 件`);
