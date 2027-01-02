@@ -24,10 +24,8 @@
 
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { 伏せる, 鍵を読む, 便りの日数, 期限を過ぎた便りか, 期限を過ぎた写しか } from './kyotsu.mjs';
 
-const 本番の企画 = 'kyudoscoremanager';
-const 写しの日数 = 30; // 消した団体の写しを置く日数（アプリの src/accountDeletion.js の 保管日数 と同じ）
-const 便りの日数 = 90; // expireAt の無い便りを消すまでの日数（アプリの errorReporter.js の 便りを置く日数 と同じ）
 const 上限 = { 便り: 5000, 団体: 20 };
 
 const 数えるだけ = process.argv.includes('--dry-run');
@@ -37,74 +35,25 @@ if (知らない旗.length) {
   process.exit(1);
 }
 
-/** 伏せる：エラーの文から文書の道（団体ID が入る）を伏せる */
-const 伏せる = (文) => String(文).replace(/documents\/[^\s'",)]+/g, 'documents/…').replace(/ at \/[^\s:'",)]+/g, ' at /…');
-
 // ─────────────────────────────────────────
 // 初期化（模擬環境なら鍵は要らない）
 // ─────────────────────────────────────────
 
 const 模擬 = !!process.env.FIRESTORE_EMULATOR_HOST;
 let app;
-let 企画;
 try {
   if (模擬) {
-    企画 = process.env.GCLOUD_PROJECT || 'demo-kyudo';
-    app = initializeApp({ projectId: 企画 });
+    app = initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'demo-kyudo' });
   } else {
-    if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-      console.error('❌ FIREBASE_SERVICE_ACCOUNT_JSON が未設定です。');
-      process.exit(1);
-    }
-    const 鍵 = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-    企画 = 鍵.project_id;
-    if (企画 !== 本番の企画) {
-      console.error('❌ 本番（kyudoscoremanager）の鍵ではありません。ほかの企画では消しません。');
-      process.exit(1);
-    }
-    app = initializeApp({ credential: cert(鍵) });
+    app = initializeApp({ credential: cert(鍵を読む()) });
   }
-} catch {
-  console.error('❌ Firebase の初期化に失敗しました。FIREBASE_SERVICE_ACCOUNT_JSON を確かめてください。');
+} catch (e) {
+  console.error(`❌ Firebase の初期化に失敗しました: ${伏せる(e?.message || e)}`);
   process.exit(1);
 }
 const db = getFirestore(app);
 
-/** 日時型・ミリ秒の数・日時の字を、ミリ秒の数にする（読めなければ NaN） */
-function ミリ秒(値) {
-  if (値 instanceof Timestamp) return 値.toMillis();
-  if (typeof 値 === 'number') return 値;
-  if (typeof 値 === 'string' && 値) return Date.parse(値);
-  return Number.NaN;
-}
-
 const 今 = Date.now();
-
-/** 期限を過ぎた便りか（読んだ中身で決める） */
-function 期限を過ぎた便りか(中身) {
-  if (中身.expireAt !== undefined && 中身.expireAt !== null) {
-    const 期限 = ミリ秒(中身.expireAt);
-    return Number.isFinite(期限) && 期限 <= 今;
-  }
-  const 送った = ミリ秒(中身.createdAt);
-  return Number.isFinite(送った) && 送った + 便りの日数 * 86400000 <= 今;
-}
-
-/**
- * 期限を過ぎた、消した団体の写しか。2026-12-05 からのアプリは期限を書かず、消した日時（deletedAt）を雲の時刻で書く
- *（端末の時計がずれていると削除が断られたため）。期限は deletedAt の 写しの日数 後。前のアプリの写しは expireAt で見る
- */
-function 期限を過ぎた写しか(中身) {
-  const 書いた期限 = ミリ秒(中身.expireAt);
-  const 消した日時 = ミリ秒(中身.deletedAt);
-  const 期限 =
-    Number.isFinite(書いた期限) && 書いた期限 > 0
-      ? 書いた期限
-      : Number.isFinite(消した日時) && 消した日時 > 0
-        ? 消した日時 + 写しの日数 * 86400000
-        : Number.NaN;
-  return Number.isFinite(期限) && 期限 <= 今;
-}
 
 async function main() {
   console.log(`🧹 期限を過ぎたものを消す${数えるだけ ? '（数えるだけ）' : ''}・${模擬 ? '模擬環境' : '本番'}`);
@@ -118,12 +67,12 @@ async function main() {
   ]);
   const 便りたち = new Map();
   for (const 文書 of [...期限で.docs, ...届いた日で.docs]) {
-    if (期限を過ぎた便りか(文書.data())) 便りたち.set(文書.ref.path, 文書.ref);
+    if (期限を過ぎた便りか(文書.data(), 今)) 便りたち.set(文書.ref.path, 文書.ref);
   }
 
   // ── 消した団体の写し（根の文書は少ないので全部読み、期限は中身で見る。アプリは期限をミリ秒の数で入れる）──
   const 根たち = await db.collection('deleted_accounts').get();
-  const 写したち = 根たち.docs.filter((文書) => 期限を過ぎた写しか(文書.data()));
+  const 写したち = 根たち.docs.filter((文書) => 期限を過ぎた写しか(文書.data(), 今));
   // 根の文書が無く、下の集まりだけが残った写し（listDocuments は根の無いものも返す）。期限が分からないので消さずに知らせる
   const ある根 = new Set(根たち.docs.map((文書) => 文書.id));
   const 根の無い写し = (await db.collection('deleted_accounts').listDocuments()).filter((参照) => !ある根.has(参照.id));

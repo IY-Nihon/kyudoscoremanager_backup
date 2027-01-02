@@ -17,8 +17,8 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { 伏せる, 鍵を読む } from './kyotsu.mjs';
 
-const 本番の企画 = 'kyudoscoremanager';
 const 残す数 = 40;
 const 控えの置き場 = './backup-output';
 
@@ -68,14 +68,7 @@ async function main() {
   if (模擬) {
     app = initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'demo-kyudo' });
   } else {
-    let 鍵;
-    try {
-      鍵 = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-    } catch {
-      throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON が無いか、読めません');
-    }
-    if (鍵?.project_id !== 本番の企画) throw new Error('本番（kyudoscoremanager）の鍵ではありません。ほかの企画には書きません');
-    app = initializeApp({ credential: cert(鍵) });
+    app = initializeApp({ credential: cert(鍵を読む()) });
   }
   try {
     const 文書 = getFirestore(app).doc('unei/backup');
@@ -91,6 +84,6 @@ async function main() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main().catch((e) => {
     // 文だけを出す（ログは Actions に残る）
-    console.error('❌ 今夜の結果を残せませんでした:', e?.code ?? '', e?.message ?? e);
+    console.error('❌ 今夜の結果を残せませんでした:', e?.code ?? '', 伏せる(e?.message ?? e));
     process.exitCode = 1;
   });

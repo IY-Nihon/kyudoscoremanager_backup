@@ -21,21 +21,18 @@ import { getDatabase } from 'firebase-admin/database';
 import { readFileSync, readdirSync } from 'fs';
 import { gunzipSync } from 'zlib';
 import { resolve } from 'path';
+import { 本番のRTDB, 伏せる, 型の道, 鍵を読む, 絞りを作る } from './kyotsu.mjs';
 
 // ─────────────────────────────────────────
 // 環境変数チェック・JSON.parse を try-catch で保護
 // ─────────────────────────────────────────
 
-if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-  console.error('❌ FIREBASE_SERVICE_ACCOUNT_JSON が未設定です。');
-  process.exit(1);
-}
-
+// 鍵の取り違え（検証環境の鍵など）で、本番でない中身を照合しない
 let firebaseServiceAccount;
 try {
-  firebaseServiceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-} catch {
-  console.error('❌ FIREBASE_SERVICE_ACCOUNT_JSON が不正なJSONです。');
+  firebaseServiceAccount = 鍵を読む();
+} catch (e) {
+  console.error(`❌ ${e.message}。GitHub Secrets の登録内容を確認してください。`);
   process.exit(1);
 }
 
@@ -47,7 +44,7 @@ let app, db, auth, rtdb;
 try {
   app = initializeApp({
     credential: cert(firebaseServiceAccount),
-    databaseURL: 'https://kyudoscoremanager-default-rtdb.firebaseio.com',
+    databaseURL: 本番のRTDB,
   });
   db = getFirestore();
   auth = getAuth();
@@ -65,34 +62,6 @@ const 数だけか = (型) => 数だけの型.some(形 => 形.test(型));
 
 const 数 = { 読み: 0 };
 
-// groups/abc/sessions → groups/*/sessions（文書の ID は出さない）
-const 型の道 = (道) => 道.split('/').map((名, 番) => (番 % 2 ? '*' : 名)).join('/');
-
-/** エラーの文から文書の道・RTDB の道（団体ID・ライブの枝が入る）を伏せる */
-const 伏せる = (文) => String(文).replace(/documents\/[^\s'",)]+/g, 'documents/…').replace(/ at \/[^\s:'",)]+/g, ' at /…');
-
-/** 同時に走らせる問い合わせの数を絞る。問い合わせ 1 本だけを包む（中で絞りを待つと詰まる） */
-function 絞りを作る(上限) {
-  let 走り = 0;
-  const 列 = [];
-  const 次へ = () => {
-    while (走り < 上限 && 列.length) {
-      const { 仕事, 済み, 失敗 } = 列.shift();
-      走り++;
-      Promise.resolve()
-        .then(仕事)
-        .then(済み, 失敗)
-        .finally(() => {
-          走り--;
-          次へ();
-        });
-    }
-  };
-  return (仕事) => new Promise((済み, 失敗) => {
-    列.push({ 仕事, 済み, 失敗 });
-    次へ();
-  });
-}
 const 絞って = 絞りを作る(同時の上限);
 
 const 空か = (物) => !物 || Object.keys(物).length === 0;

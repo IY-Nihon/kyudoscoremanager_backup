@@ -18,53 +18,30 @@
  */
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { 鍵を読む, 守るか, 一覧を読む } from './kyotsu.mjs';
 
 const 出どころ =
   'https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/disposable_email_blocklist.conf';
 const 一覧の下限 = 5000;
 const 一回に足す上限 = 2000;
 const 数えるだけ = process.env.DRY_RUN === '1';
-const ドメインの形 = /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-
-/** 載っていても足さないドメイン（ふつうの人が使う） */
-const 守る = new Set([
-  'gmail.com', 'googlemail.com', 'yahoo.co.jp', 'ymail.ne.jp', 'yahoo.com', 'icloud.com', 'me.com', 'mac.com',
-  'outlook.com', 'outlook.jp', 'hotmail.com', 'hotmail.co.jp', 'hotmail.jp', 'live.jp', 'live.com', 'msn.com',
-  'docomo.ne.jp', 'ezweb.ne.jp', 'au.com', 'softbank.ne.jp', 'i.softbank.jp', 'ymobile.ne.jp', 'y-mobile.ne.jp',
-  'rakuten.jp', 'rakumail.jp', 'uqmobile.jp', 'nifty.com', 'biglobe.ne.jp', 'ocn.ne.jp', 'so-net.ne.jp',
-  'plala.or.jp', 'odn.ne.jp', 'odn.ad.jp', 'jcom.home.ne.jp', 'jcom.zaq.ne.jp', 'eonet.ne.jp', 'aol.com',
-  'proton.me', 'protonmail.com', 'zoho.com', 'gmx.com', 'mail.com',
-]);
-/** この末尾のドメインは足さない（学校・役所・日本のプロバイダー） */
-const 守る末尾 = ['.ac.jp', '.ed.jp', '.go.jp', '.lg.jp', '.edu', '.ne.jp', '.or.jp', '.ad.jp'];
-const 守るか = (d) => 守る.has(d) || 守る末尾.some((末尾) => d.endsWith(末尾));
-
 function 止まる(文) {
   console.error(`::error::${文}`);
   process.exit(1);
 }
 
-const 鍵 = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-if (!鍵) 止まる('FIREBASE_SERVICE_ACCOUNT_JSON が設定されていません');
 let 口座;
 try {
-  口座 = JSON.parse(鍵);
-} catch {
-  止まる('FIREBASE_SERVICE_ACCOUNT_JSON を読めませんでした');
+  口座 = 鍵を読む();
+} catch (e) {
+  止まる(e.message);
 }
 initializeApp({ credential: cert(口座) });
 const db = getFirestore();
 
 const 返り = await fetch(出どころ);
 if (!返り.ok) 止まる(`一覧を取れませんでした（${返り.status}）`);
-const 外 = [
-  ...new Set(
-    (await 返り.text())
-      .split(/\r?\n/)
-      .map((行) => 行.trim().toLowerCase())
-      .filter((行) => 行 && !行.startsWith('#') && ドメインの形.test(行))
-  ),
-];
+const 外 = 一覧を読む(await 返り.text());
 if (外.length < 一覧の下限) 止まる(`一覧が小さすぎます（${外.length} 件）。向こうの一覧が壊れているかもしれないので、何も書きません`);
 
 const 守った = 外.filter(守るか);

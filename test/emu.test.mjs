@@ -194,6 +194,38 @@ test('控えを取り、全部消して戻すと、型まで元どおり・照�
   assert.match(r.出, /完全に一致/);
 });
 
+// 照合が「いつも一致」と言うだけになっていても、上の検査は通る。1 か所だけ変えて、そのたびに見つけるかを見る（2027-01-02）
+test('照合は、控えと 1 か所でも違えば失敗で知らせる。団体 ID・文書の ID・中身はログに出さない', async () => {
+  await 全部消す();
+  await 種をまく();
+  const 作業場 = mkdtempSync(join(tmpdir(), 'kyudo-backup-emu-'));
+  控えを取る(作業場);
+  const s1 = db.doc('groups/g1/sessions/s1');
+  const 元 = (await s1.get()).data();
+  const 違い = [
+    ['項目の値', () => s1.update({ marks: ['×', '×', ''] }), () => s1.set(元)],
+    ['日時の 1 ミリ秒', () => s1.update({ lastModified: Timestamp.fromMillis(元.lastModified.toMillis() + 1) }), () => s1.set(元)],
+    ['項目が増えた', () => s1.update({ ひみつのメモ: 'ひみつの中身' }), () => s1.set(元)],
+    ['項目が減った', () => s1.set({ date: 元.date, marks: 元.marks }), () => s1.set(元)],
+    ['文書が消えた', () => s1.delete(), () => s1.set(元)],
+    ['文書が増えた', () => db.doc('groups/g1/sessions/himitsu-id').set({ a: 1 }), () => db.doc('groups/g1/sessions/himitsu-id').delete()],
+    ['集まりが増えた', () => db.doc('groups/g1/atarashii/x').set({ a: 1 }), () => db.doc('groups/g1/atarashii/x').delete()],
+    ['便りの数', () => db.doc('errorReports/r9').set({ a: 1 }), () => db.doc('errorReports/r9').delete()],
+    ['ライブ', () => rtdb.ref('/other/x').set(2), () => rtdb.ref('/other/x').set(1)],
+    ['口座', () => auth.createUser({ uid: 'u2', email: 'himitsu@example.com' }), () => auth.deleteUser('u2')],
+  ];
+  for (const [名, 変える, 戻す] of 違い) {
+    await 変える();
+    const r = 動かす('verify-exact.mjs', [], { 作業場 });
+    await 戻す();
+    assert.equal(r.終わり, 1, `${名}：見つけていない\n${r.出}`);
+    assert.match(r.出, /件の問題が検出されました/, 名);
+    assert.doesNotMatch(r.出, /himitsu|ひみつの中身|groups\/g1/, 名);
+  }
+  const r = 動かす('verify-exact.mjs', [], { 作業場 });
+  assert.equal(r.終わり, 0, r.出);
+});
+
 test('--only で一部だけ戻す', async () => {
   await 全部消す();
   await 種をまく();
@@ -218,7 +250,7 @@ test('戻す先の守り：模擬環境と本番だけ・片方だけ本物に�
     env: { ...本物, FIREBASE_SERVICE_ACCOUNT_JSON: 偽の鍵('kyudoscoremanager-stg') },
   });
   assert.notEqual(r.終わり, 0);
-  assert.match(r.出, /模擬環境と本番だけ/);
+  assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
   // 本番は --allow-prod が要る（ここで止まり、本番へは何も送らない）
   r = 動かす('restore-firestore.mjs', [空の控え, '--execute'], {
     作業場,
@@ -371,7 +403,7 @@ test('今夜の結果を unei/backup に足していく。ほかの文書には�
   assert.match(r.出, /本番（kyudoscoremanager）の鍵ではありません/);
   r = 動かす('unei-ni-nokosu.mjs', [], { 作業場, env: { ...本物, FIREBASE_SERVICE_ACCOUNT_JSON: null } });
   assert.notEqual(r.終わり, 0);
-  assert.match(r.出, /FIREBASE_SERVICE_ACCOUNT_JSON が無いか/);
+  assert.match(r.出, /FIREBASE_SERVICE_ACCOUNT_JSON が未設定です/);
 });
 
 after(async () => {

@@ -29,34 +29,18 @@ import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import { createGzip } from 'zlib';
 import { mkdirSync, writeFileSync } from 'fs';
+import { 本番のRTDB, 伏せる, 型の道, 鍵を読む, 絞りを作る } from './kyotsu.mjs';
 
 // ─────────────────────────────────────────
 // 環境変数チェック
 // ─────────────────────────────────────────
 
-const REQUIRED_ENV = ['FIREBASE_SERVICE_ACCOUNT_JSON'];
-const missingEnv = REQUIRED_ENV.filter(k => !process.env[k]);
-if (missingEnv.length > 0) {
-  console.error(`❌ 以下の環境変数（GitHub Secrets）が未設定です:\n  ${missingEnv.join('\n  ')}`);
-  process.exit(1);
-}
-
-// ─────────────────────────────────────────
-// JSON.parse を try-catch で囲む
-// ─────────────────────────────────────────
-
+// 鍵の取り違え（検証環境の鍵など）で、本番でない中身を控えとして残さない（2026-12-30）
 let firebaseServiceAccount;
 try {
-  firebaseServiceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-} catch {
-  console.error('❌ FIREBASE_SERVICE_ACCOUNT_JSON が不正なJSONです。GitHub Secretsの登録内容を確認してください。');
-  process.exit(1);
-}
-
-// 鍵の取り違え（検証環境の鍵など）で、本番でない中身を控えとして残さない（2026-12-30。消す台本・戻す台本と同じ）
-const 本番の企画 = 'kyudoscoremanager';
-if (!process.env.FIRESTORE_EMULATOR_HOST && firebaseServiceAccount?.project_id !== 本番の企画) {
-  console.error('❌ 本番（kyudoscoremanager）の鍵ではありません。ほかの企画は控えません。');
+  firebaseServiceAccount = 鍵を読む();
+} catch (e) {
+  console.error(`❌ ${e.message}。GitHub Secrets の登録内容を確認してください。`);
   process.exit(1);
 }
 
@@ -68,7 +52,7 @@ let app, db, auth, rtdb;
 try {
   app = initializeApp({
     credential: cert(firebaseServiceAccount),
-    databaseURL: 'https://kyudoscoremanager-default-rtdb.firebaseio.com',
+    databaseURL: 本番のRTDB,
   });
   db = getFirestore();
   auth = getAuth();
@@ -111,34 +95,6 @@ const 数 = {
   型の分からない値: 0,
 };
 
-// groups/abc/sessions → groups/*/sessions（文書の ID は出さない）
-const 型の道 = (道) => 道.split('/').map((名, 番) => (番 % 2 ? '*' : 名)).join('/');
-
-/** エラーの文から文書の道・RTDB の道（団体ID・ライブの枝が入る）を伏せる */
-const 伏せる = (文) => String(文).replace(/documents\/[^\s'",)]+/g, 'documents/…').replace(/ at \/[^\s:'",)]+/g, ' at /…');
-
-/** 同時に走らせる問い合わせの数を絞る。問い合わせ 1 本だけを包む（中で絞りを待つと詰まる） */
-function 絞りを作る(上限) {
-  let 走り = 0;
-  const 列 = [];
-  const 次へ = () => {
-    while (走り < 上限 && 列.length) {
-      const { 仕事, 済み, 失敗 } = 列.shift();
-      走り++;
-      Promise.resolve()
-        .then(仕事)
-        .then(済み, 失敗)
-        .finally(() => {
-          走り--;
-          次へ();
-        });
-    }
-  };
-  return (仕事) => new Promise((済み, 失敗) => {
-    列.push({ 仕事, 済み, 失敗 });
-    次へ();
-  });
-}
 const 絞って = 絞りを作る(同時の上限);
 
 const ベクトルか = (値) => typeof 値?.toArray === 'function' && 値.constructor?.name === 'VectorValue';

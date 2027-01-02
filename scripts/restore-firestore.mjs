@@ -37,22 +37,10 @@ import { getDatabase } from 'firebase-admin/database';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
+import { 本番の企画, 本番のRTDB, 伏せる, 型の道, 鍵を読む } from './kyotsu.mjs';
 
-const 本番の企画 = 'kyudoscoremanager';
-// 模擬環境でも同じ名前の枝（ns）に書く（FIREBASE_DATABASE_EMULATOR_HOST があれば SDK が模擬環境へ向ける。控えを取る台本と同じ）
-const 本番のRTDB = 'https://kyudoscoremanager-default-rtdb.firebaseio.com';
 const 使い方 =
   '使い方: node scripts/restore-firestore.mjs <控え.json.gz|控え.json> [--execute] [--allow-prod] [--with-rtdb] [--only 道]';
-
-/** エラーの文から文書の道（団体ID が入る）・メールを伏せる */
-const 伏せる = (文) =>
-  String(文)
-    .replace(/documents\/[^\s'",)]+/g, 'documents/…')
-    .replace(/ at \/[^\s:'",)]+/g, ' at /…')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '…@…');
-
-// groups/abc/sessions/s1 → groups/*/sessions/*（文書の ID は出さない）
-const 型の道 = (道) => 道.split('/').map((名, 番) => (番 % 2 ? '*' : 名)).join('/');
 
 /** 引数を読む。知らない旗は断る */
 export function 引数を読む(引数たち) {
@@ -168,10 +156,7 @@ function 書く先を決める(旗) {
   }
   if (process.env.FIREBASE_DATABASE_EMULATOR_HOST)
     throw new Error('FIREBASE_DATABASE_EMULATOR_HOST だけがあります。Firestore だけ本物に書かないよう止めます');
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON が未設定です');
-  const 鍵 = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  if (鍵.project_id !== 本番の企画)
-    throw new Error('書けるのは模擬環境と本番だけです（本番のデータを検証環境ほか、ほかの企画に上げない。2026-12-03 本人）');
+  const 鍵 = 鍵を読む(); // 本番の鍵だけ（本番のデータを検証環境ほか、ほかの企画に上げない。2026-12-03 本人）
   if (!旗.本番も) throw new Error('本番へ書くには --allow-prod が要ります（先に数えるだけで中身を確かめる）');
   return { 模擬, 企画: 本番の企画, 鍵 };
 }
